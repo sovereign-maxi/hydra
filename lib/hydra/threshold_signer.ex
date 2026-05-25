@@ -14,12 +14,12 @@ defmodule Hydra.ThresholdSigner do
 
   ## Options
 
-  - `:transport` — Module implementing `Hydra.Transport` (required)
-  - `:pubsub` — PubSub registry name (required)
-  - `:signer_id` — This signer's ID (required)
-  - `:n` — Total number of signers (required)
-  - `:threshold` — Signing threshold (required)
-  - `:name` — GenServer name (default: `__MODULE__`)
+  * `:transport`: module implementing `Hydra.Transport` (required)
+  * `:pubsub`: PubSub registry name (required)
+  * `:signer_id`: this signer's ID (required)
+  * `:n`: total number of signers (required)
+  * `:threshold`: signing threshold (required)
+  * `:name`: GenServer name (default: `__MODULE__`)
   """
 
   use GenServer
@@ -76,9 +76,9 @@ defmodule Hydra.ThresholdSigner do
 
   ## Arguments
 
-    - `key_package` — serialized FROST KeyPackage for this signer
-    - `pubkey_package` — serialized FROST PublicKeyPackage (group key)
-    - `signer_index` — this signer's 1-indexed identifier
+    * `key_package`: serialized FROST KeyPackage for this signer
+    * `pubkey_package`: serialized FROST PublicKeyPackage (group key)
+    * `signer_index`: this signer's 1-indexed identifier
   """
   @spec set_frost_keys(binary(), binary(), pos_integer(), GenServer.server()) :: :ok
   def set_frost_keys(key_package, pubkey_package, signer_index, server \\ __MODULE__) do
@@ -264,7 +264,7 @@ defmodule Hydra.ThresholdSigner do
   def handle_call({:update_config, config}, _from, state) do
     if map_size(state.sessions) > 0 do
       Logger.info(
-        "ThresholdSigner: #{map_size(state.sessions)} active sessions — " <>
+        "ThresholdSigner: #{map_size(state.sessions)} active sessions; " <>
           "config queued, will apply when sessions drain or after timeout"
       )
 
@@ -451,12 +451,14 @@ defmodule Hydra.ThresholdSigner do
     if frost_enabled?(state) do
       {:ok, {nonces_secret, commitments}} = Frost.frost_round1_commit(state.frost_key_package)
 
-      # Nonce-reuse detection: FROST security requires nonces are never reused —
-      # reuse leaks the private key.
+      # Nonce-reuse detection: FROST security requires that nonces are
+      # never reused. Reuse across two signing sessions with the same
+      # key share allows recovery of the share via the standard two-
+      # signatures-with-same-nonce attack. Abort loudly.
       commitment_hash = :crypto.hash(:sha256, commitments)
 
       if MapSet.member?(state.commitment_hash_set, commitment_hash) do
-        Logger.error("ThresholdSigner: CRITICAL — nonce commitment reuse detected, aborting")
+        Logger.error("ThresholdSigner: CRITICAL nonce commitment reuse detected, aborting")
         {:error, :nonce_reuse_detected}
       else
         frost_state = Map.put(state.frost_session_state, session_id, %{nonces: nonces_secret})
@@ -508,7 +510,7 @@ defmodule Hydra.ThresholdSigner do
         end
 
       if signature == nil do
-        # FROST aggregation failed — reply with error, don't publish success
+        # FROST aggregation failed: reply with error, don't publish success.
         PubSub.publish(state.pubsub, :signing, %Events.SigningFailed{
           session_id: session.id,
           reason: :aggregation_failed,
@@ -536,7 +538,7 @@ defmodule Hydra.ThresholdSigner do
 
   defp local_sign(message, state) do
     %{private: priv} = state.signing_key
-    # Returns raw Ed25519 signature (64 bytes) — consistent with
+    # Returns raw Ed25519 signature (64 bytes); consistent with the
     # FROST aggregate output format. Public key is not concatenated.
     :crypto.sign(:eddsa, :none, message, [priv, :ed25519])
   end
@@ -571,8 +573,8 @@ defmodule Hydra.ThresholdSigner do
     session_state = Map.get(state.frost_session_state, session.id, %{})
     nonces = Map.get(session_state, :nonces)
 
-    # Build commitments list from the session's collected nonce commitments
-    # Signer IDs map to signer indices — for now use sorted order
+    # Build commitments list from the session's collected nonce commitments.
+    # Signer IDs map to signer indices; for now use sorted order.
     commitments_list =
       Enum.map(session.nonce_commitments, fn {signer_id, commitment} ->
         index = signer_id_to_index(signer_id, state)
@@ -586,8 +588,8 @@ defmodule Hydra.ThresholdSigner do
            commitments_list
          ) do
       {:ok, partial_sig} ->
-        # Store commitments for aggregation but clear the nonce — it must
-        # never be reused. The FROST crate consumes it internally, but we
+        # Store commitments for aggregation but clear the nonce. It must
+        # never be reused. The FROST crate consumes it internally, and we
         # also scrub the serialized bytes from Elixir memory.
         frost_state =
           Map.put(state.frost_session_state, session.id, %{
@@ -620,7 +622,7 @@ defmodule Hydra.ThresholdSigner do
            state.frost_pubkey_package
          ) do
       {:ok, signature} ->
-        # Verify the aggregated signature before returning — catches corrupted partials.
+        # Verify the aggregated signature before returning; catches corrupted partials.
         case Frost.frost_verify_signature(session.message, signature, state.frost_pubkey_package) do
           :ok ->
             signature

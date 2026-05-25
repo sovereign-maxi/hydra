@@ -110,7 +110,7 @@ Schnorr signatures, via the audited ZF FROST Rust library.
 ```elixir
 alias Hydra.Frost
 
-# Generate 2-of-3 key packages (trusted dealer — production uses offline DKG)
+# Generate 2-of-3 key packages (trusted dealer; production uses offline DKG)
 {:ok, {group_pubkey, key_packages, pubkey_package}} = Frost.frost_keygen(3, 2)
 
 # Each signer gets their key package
@@ -135,7 +135,7 @@ message = "transaction data"
   pubkey_package
 )
 
-# Verify — indistinguishable from a single-sig Taproot key-path spend
+# Verify; indistinguishable from a single-sig Taproot key-path spend
 :ok = Frost.frost_verify_signature(message, signature, pubkey_package)
 ```
 
@@ -145,7 +145,7 @@ Via the `ThresholdSigner` GenServer (production usage):
 # Load FROST keys into the signer
 ThresholdSigner.set_frost_keys(my_key_package, pubkey_package, my_index)
 
-# Sign — handles nonce exchange, partial collection, and aggregation
+# Sign; handles nonce exchange, partial collection, and aggregation
 {:ok, signature} = ThresholdSigner.sign("message to sign")
 ```
 
@@ -158,7 +158,7 @@ indistinguishable from a single-key Taproot spend.
 ```elixir
 alias Hydra.MuSig2
 
-# Key aggregation — combine two compressed pubkeys into x-only aggregate
+# Key aggregation: combine two compressed pubkeys into x-only aggregate
 {:ok, aggregate_pubkey} = MuSig2.aggregate_pubkeys(our_pubkey, their_pubkey)
 
 # One-shot (when counterparty nonce is already available):
@@ -173,13 +173,13 @@ alias Hydra.MuSig2
   )
 
 # Two-step (interactive nonce exchange):
-# Round 1 — generate and send our public nonce
+# Round 1: generate and send our public nonce
 {:ok, our_pub_nonce} =
   MuSig2.create_nonce(our_pubkey, their_pubkey, our_seckey, 0, tx_hash, nonce_seed)
 
 # ... exchange nonces with counterparty ...
 
-# Round 2 — sign with counterparty's nonce (same inputs reproduce same nonce)
+# Round 2: sign with counterparty's nonce (same inputs reproduce same nonce)
 {:ok, partial_sig} =
   MuSig2.partial_sign(
     our_pubkey, their_pubkey, our_seckey,
@@ -265,15 +265,15 @@ end
 
 ## Architecture
 
-Hydra provides **cryptographic primitives only** — no orchestration, no networking:
+Hydra provides cryptographic primitives only; no orchestration, no networking:
 
-- **DKG math** — FROST polynomial generation, Feldman VSS, share evaluation and aggregation (offline keygen only)
-- **FROST/ROAST** — two-round threshold signing with robustness via coordinator rotation
-- **MuSig2** — BIP-327 two-party Schnorr multisignature for Taproot key-path spends
-- **Rust NIF** — secp256k1 crypto via audited ZF FROST library and musig2 crate, BIP-340 Taproot-compatible signatures
-- **Behaviours for injection** — Store and Transport are implemented by the host app
-- **Config via opts** — no `Application.get_env`, all configuration passed as arguments
-- **Registry PubSub** — uses Elixir `Registry` (not Phoenix.PubSub) for event delivery
+* **DKG math**: FROST polynomial generation, Feldman VSS, share evaluation and aggregation (offline keygen only)
+* **FROST/ROAST**: two-round threshold signing with robustness via coordinator rotation
+* **MuSig2**: BIP-327 two-party Schnorr multisignature for Taproot key-path spends
+* **Rust NIF**: secp256k1 crypto via the audited ZF FROST library and `musig2` crate, BIP-340 Taproot-compatible signatures
+* **Behaviours for injection**: Store and Transport are implemented by the host app
+* **Config via opts**: no `Application.get_env`, all configuration passed as arguments
+* **Registry PubSub**: uses Elixir `Registry` (not Phoenix.PubSub) for event delivery
 
 ## Development
 
@@ -305,7 +305,6 @@ mix credo --strict
 ```elixir
 defp deps do
   [
-    {:core, path: "../core"},
     {:jason, "~> 1.4"},
     {:rustler, "~> 0.37"}
   ]
@@ -318,10 +317,12 @@ The FROST NIF requires a Rust toolchain (1.70+). The native crate at `native/hyd
 compiles automatically via Rustler during `mix compile`.
 
 Rust dependencies (compiled into the NIF, not runtime):
-- `frost-secp256k1-tr-unofficial` — audited ZF FROST library (BIP-340/Taproot)
-- `musig2` — BIP-327 MuSig2 two-party Schnorr multisignature
-- `secp256k1` — Bitcoin's secp256k1 EC operations
-- `zeroize` — secure memory clearing for key material
+
+* `frost-secp256k1-tr-unofficial`: audited ZF FROST library with BIP-340/Taproot support
+* `musig2`: BIP-327 MuSig2 two-party Schnorr multisignature
+* `secp256k1`: Bitcoin's secp256k1 EC operations (libsecp256k1 bindings)
+* `zeroize`: secure memory clearing for key material
+* `subtle`: constant-time comparison primitives
 
 ## License
 

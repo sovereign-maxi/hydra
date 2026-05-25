@@ -200,7 +200,7 @@ defmodule Hydra.SessionTest do
         |> Session.add_nonce("g1", "nonce1-updated")
 
       assert map_size(session.nonce_commitments) == 1
-      # First nonce accepted, duplicate rejected — original value preserved
+      # First nonce accepted, duplicate rejected; original value preserved
       assert session.nonce_commitments["g1"] == "nonce1"
     end
 

@@ -3,8 +3,9 @@ defmodule Hydra.Supervisor do
   Supervisor for cryptographic processes.
 
   Children:
-  1. PubSub registry — event distribution
-  2. ThresholdSigner — Schnorr signing with pre-loaded keys
+
+  1. PubSub registry: event distribution
+  2. ThresholdSigner: Schnorr signing with pre-loaded keys
   """
 
   use Supervisor

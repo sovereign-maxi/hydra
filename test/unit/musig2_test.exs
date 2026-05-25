@@ -12,14 +12,14 @@ defmodule Hydra.MuSig2Test do
       assert byte_size(agg) == 32
     end
 
-    test "deterministic — same inputs produce same output" do
+    test "deterministic: same inputs produce same output" do
       {pk_a, pk_b} = generate_keypair_pubkeys()
       assert {:ok, agg_1} = MuSig2.aggregate_pubkeys(pk_a, pk_b)
       assert {:ok, agg_2} = MuSig2.aggregate_pubkeys(pk_a, pk_b)
       assert agg_1 == agg_2
     end
 
-    test "order matters — swapping keys changes aggregate" do
+    test "order matters: swapping keys changes aggregate" do
       {pk_a, pk_b} = generate_keypair_pubkeys()
       assert {:ok, agg_ab} = MuSig2.aggregate_pubkeys(pk_a, pk_b)
       assert {:ok, agg_ba} = MuSig2.aggregate_pubkeys(pk_b, pk_a)
@@ -266,7 +266,7 @@ defmodule Hydra.MuSig2Test do
       assert byte_size(pub_nonce) == 66
     end
 
-    test "deterministic — same inputs produce same nonce" do
+    test "deterministic: same inputs produce same nonce" do
       {sk_a, pk_a, _sk_b, pk_b} = generate_two_keypairs()
       message = :crypto.hash(:sha256, "determinism")
       seed = :crypto.strong_rand_bytes(32)
@@ -321,7 +321,7 @@ defmodule Hydra.MuSig2Test do
       {:ok, {nonce_oneshot, _sig}} =
         MuSig2.create_and_sign(pk_a, pk_b, sk_a, 0, 1, cp_nonce, message, seed)
 
-      # Nonces are deterministic — must match.
+      # Nonces are deterministic; must match.
       assert nonce_discrete == nonce_oneshot
     end
 
@@ -338,7 +338,7 @@ defmodule Hydra.MuSig2Test do
       {:ok, {_nonce, sig_oneshot}} =
         MuSig2.create_and_sign(pk_a, pk_b, sk_a, 0, 1, cp_nonce, message, seed)
 
-      # Same deterministic inputs — signatures must match.
+      # Same deterministic inputs; signatures must match.
       assert sig_discrete == sig_oneshot
     end
 
@@ -395,7 +395,7 @@ defmodule Hydra.MuSig2Test do
       assert byte_size(challenge) == 32
     end
 
-    test "deterministic — same inputs produce same outputs" do
+    test "deterministic: same inputs produce same outputs" do
       {_sk_a, pk_a, _sk_b, pk_b} = generate_two_keypairs()
       message = :crypto.hash(:sha256, "deterministic threshold")
       seed = :crypto.strong_rand_bytes(32)

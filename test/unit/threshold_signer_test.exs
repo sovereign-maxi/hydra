@@ -311,7 +311,7 @@ defmodule Hydra.ThresholdSignerTest do
     test "init stops when threshold exceeds n", ctx do
       name = unique_name(:bad_signer)
 
-      # start_link propagates the exit — trap it
+      # start_link propagates the exit; trap it
       Process.flag(:trap_exit, true)
 
       StatefulMockStore.ensure_table()

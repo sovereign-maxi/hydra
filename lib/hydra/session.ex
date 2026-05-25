@@ -72,7 +72,7 @@ defmodule Hydra.Session do
   def add_nonce(%__MODULE__{phase: :collecting_nonces} = session, signer_id, nonce) do
     if valid_participant?(session.participant_ids, signer_id) and
          not Map.has_key?(session.nonce_commitments, signer_id) do
-      # First nonce from this signer — accept. Duplicates are rejected
+      # First nonce from this signer: accept. Duplicates are rejected
       # to prevent nonce replacement attacks (RFC 4.3, commit-then-reveal).
       commitments = Map.put(session.nonce_commitments, signer_id, nonce)
       session = %{session | nonce_commitments: commitments}
@@ -98,7 +98,7 @@ defmodule Hydra.Session do
   def add_partial(%__MODULE__{phase: :collecting_partials} = session, signer_id, partial_sig) do
     if valid_participant?(session.participant_ids, signer_id) and
          not Map.has_key?(session.partial_signatures, signer_id) do
-      # First partial from this signer — accept. Duplicates rejected.
+      # First partial from this signer: accept. Duplicates rejected.
       partials = Map.put(session.partial_signatures, signer_id, partial_sig)
       session = %{session | partial_signatures: partials}
 

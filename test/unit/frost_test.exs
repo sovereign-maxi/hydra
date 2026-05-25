@@ -22,7 +22,7 @@ defmodule Hydra.FrostTest do
       assert prefix in [0x02, 0x03]
     end
 
-    test "deterministic — same scalar produces same point" do
+    test "deterministic: same scalar produces same point" do
       scalar = :crypto.strong_rand_bytes(32)
       assert {:ok, point_a} = Frost.scalar_mult_generator(scalar)
       assert {:ok, point_b} = Frost.scalar_mult_generator(scalar)

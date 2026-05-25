@@ -12,11 +12,11 @@ defmodule Hydra.MuSig2 do
   For protocols that exchange nonces before signing (e.g. interactive
   cooperative claims), use the two-step flow:
 
-    1. `create_nonce/6` — generate and send our public nonce
-    2. `partial_sign/8` — once counterparty nonce arrives, produce partial sig
+    1. `create_nonce/6`: generate and send our public nonce
+    2. `partial_sign/8`: once the counterparty nonce arrives, produce a partial signature
 
   Both calls use the same deterministic inputs so the nonce is recreated
-  internally — no secret nonce state needs to be persisted between steps.
+  internally; no secret nonce state needs to be persisted between steps.
 
   ## One-Shot
 
@@ -96,9 +96,9 @@ defmodule Hydra.MuSig2 do
   Decompose a MuSig2 session for threshold signing.
 
   Implements BIP-327 key aggregation, nonce generation, nonce aggregation,
-  and challenge computation. No secret key needed — the coordinator holds
-  the ephemeral nonce scalar, and the federation computes
-  `challenge * secret_key` via threshold scalar multiplication.
+  and challenge computation. The secret key never enters this function:
+  the coordinator holds the ephemeral nonce scalar, and the federation
+  computes `challenge * secret_key` via threshold scalar multiplication.
 
   `signer_pubkey` (33 bytes, compressed) is mixed into nonce derivation
   per BIP-327 to bind the nonce to the signer's identity.

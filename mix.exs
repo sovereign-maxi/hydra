@@ -32,9 +32,8 @@ defmodule Hydra.MixProject do
 
   defp deps do
     [
-      {:core, path: "../core"},
       {:jason, "~> 1.4"},
-      {:rustler, "~> 0.36"},
+      {:rustler, "~> 0.37"},
 
       # Dev/Test
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},

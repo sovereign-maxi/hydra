@@ -71,9 +71,9 @@ defmodule Hydra.Frost do
 
   ## Arguments
 
-    - `share` — 32-byte secret share scalar
-    - `index` — signer index (1-indexed, positive integer)
-    - `commitments` — list of 33-byte compressed commitment points
+    * `share`: 32-byte secret share scalar
+    * `index`: signer index (1-indexed, positive integer)
+    * `commitments`: list of 33-byte compressed commitment points
 
   Returns `:ok` if valid, `{:error, reason}` otherwise.
   """
@@ -105,8 +105,8 @@ defmodule Hydra.Frost do
 
   ## Arguments
 
-    - `signer_index` — the signer's index (1-indexed)
-    - `all_indices` — list of all participant indices
+    * `signer_index`: the signer's index (1-indexed)
+    * `all_indices`: list of all participant indices
 
   Returns `{:ok, coefficient}` where `coefficient` is 32 bytes.
   """
@@ -145,9 +145,10 @@ defmodule Hydra.Frost do
   Generates key packages for `n` participants with threshold `t`.
 
   Returns `{:ok, {group_pubkey, key_packages, pubkey_package}}` where:
-    - `group_pubkey` — compressed 33-byte group verifying key
-    - `key_packages` — list of `{index, key_package_bytes}` tuples
-    - `pubkey_package` — opaque binary for aggregation/verification
+
+    * `group_pubkey`: compressed 33-byte group verifying key
+    * `key_packages`: list of `{index, key_package_bytes}` tuples
+    * `pubkey_package`: opaque binary for aggregation/verification
   """
   @spec frost_keygen(pos_integer(), pos_integer()) ::
           {:ok, {binary(), [{pos_integer(), binary()}], binary()}} | {:error, atom()}
@@ -166,8 +167,9 @@ defmodule Hydra.Frost do
   Takes a serialized key package from `frost_keygen/2`.
 
   Returns `{:ok, {nonces_secret, commitments_public}}` where:
-    - `nonces_secret` — opaque binary (keep secret, needed for Round 2)
-    - `commitments_public` — opaque binary (broadcast to all signers)
+
+    * `nonces_secret`: opaque binary (keep secret, needed for Round 2)
+    * `commitments_public`: opaque binary (broadcast to all signers)
   """
   @spec frost_round1_commit(binary()) :: {:ok, {binary(), binary()}} | {:error, atom()}
   def frost_round1_commit(key_package) when is_binary(key_package),
@@ -180,10 +182,10 @@ defmodule Hydra.Frost do
 
   ## Arguments
 
-    - `key_package` — serialized KeyPackage
-    - `nonces_secret` — opaque nonces from Round 1
-    - `message` — the message being signed
-    - `commitments_list` — list of `{index, commitments_bytes}` from all t signers
+    * `key_package`: serialized KeyPackage
+    * `nonces_secret`: opaque nonces from Round 1
+    * `message`: the message being signed
+    * `commitments_list`: list of `{index, commitments_bytes}` from all t signers
 
   Returns `{:ok, partial_sig_bytes}`.
   """
@@ -201,12 +203,12 @@ defmodule Hydra.Frost do
 
   ## Arguments
 
-    - `message` — the message that was signed
-    - `commitments_list` — list of `{index, commitments_bytes}` from all signers
-    - `partial_sigs_list` — list of `{index, partial_sig_bytes}` from t signers
-    - `pubkey_package` — serialized PublicKeyPackage from `frost_keygen/2`
+    * `message`: the message that was signed
+    * `commitments_list`: list of `{index, commitments_bytes}` from all signers
+    * `partial_sigs_list`: list of `{index, partial_sig_bytes}` from t signers
+    * `pubkey_package`: serialized PublicKeyPackage from `frost_keygen/2`
 
-  Returns `{:ok, signature_64}` — a 64-byte BIP-340 Schnorr signature.
+  Returns `{:ok, signature_64}`: a 64-byte BIP-340 Schnorr signature.
   """
   @spec frost_aggregate(
           binary(),
@@ -228,9 +230,9 @@ defmodule Hydra.Frost do
 
   ## Arguments
 
-    - `message` — the signed message
-    - `signature` — 64-byte BIP-340 Schnorr signature
-    - `pubkey_package` — serialized PublicKeyPackage from `frost_keygen/2`
+    * `message`: the signed message
+    * `signature`: 64-byte BIP-340 Schnorr signature
+    * `pubkey_package`: serialized PublicKeyPackage from `frost_keygen/2`
 
   Returns `:ok` if valid, `{:error, reason}` otherwise.
   """

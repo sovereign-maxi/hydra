@@ -43,10 +43,10 @@ defmodule Hydra.DKG.Protocol do
   @doc """
   Computes Feldman VSS commitments for polynomial coefficients.
 
-  Each commitment is `G * coefficient` — the secp256k1 generator point
-  multiplied by the coefficient scalar. This is computed by using the
-  coefficient as a private key and deriving the corresponding public key
-  (compressed, 33 bytes).
+  Each commitment is `G * coefficient`: the secp256k1 generator point
+  multiplied by the coefficient scalar. Computed by using the coefficient
+  as a private key and deriving the corresponding public key (compressed,
+  33 bytes).
   """
   @spec compute_commitments([binary()]) :: [binary()]
   def compute_commitments(polynomial) do
@@ -103,7 +103,7 @@ defmodule Hydra.DKG.Protocol do
 
         {:error, reason} ->
           Logger.warning(
-            "Protocol: Feldman VSS verification failed for index #{index} — " <>
+            "Protocol: Feldman VSS verification failed for index #{index}: " <>
               "#{inspect(reason)}"
           )
 

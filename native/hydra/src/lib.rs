@@ -384,7 +384,7 @@ fn scalar_add_mod<'a>(env: Env<'a>, scalar_a: Binary<'a>, scalar_b: Binary<'a>) 
 /// Run a trusted-dealer key generation for FROST.
 ///
 /// This generates key packages for all n participants with threshold t.
-/// In production, the DKG ceremony distributes this — but the key packages
+/// In production, the DKG ceremony distributes this. The key packages
 /// produced are compatible with the same signing protocol.
 ///
 /// Arguments:
@@ -1100,7 +1100,7 @@ fn musig2_partial_sign<'a>(
         .with_seckey(sk)
         .with_message(&msg_bytes);
 
-    // Recreate same deterministic FirstRound — same inputs produce same nonce.
+    // Recreate the same deterministic FirstRound; same inputs produce the same nonce.
     let mut first_round = match FirstRound::new(key_agg_ctx, seed, our_index, spices) {
         Ok(r) => r,
         Err(_) => return make_error(env, "session_creation_failed"),
@@ -1182,10 +1182,10 @@ fn bip327_tagged_hash(tag: &str, data: &[u8]) -> [u8; 32] {
 /// Decompose a MuSig2 session into nonce scalar + effective challenge.
 ///
 /// Implements BIP-327 key aggregation, nonce aggregation, and challenge
-/// computation directly — no secret key needed. Returns the components
-/// for threshold signing: the coordinator holds the nonce scalar, and
-/// the federation computes `challenge * secret_key` via threshold
-/// scalar multiplication.
+/// computation directly; the secret key never enters this function.
+/// Returns the components for threshold signing: the coordinator holds
+/// the nonce scalar, and the federation computes `challenge * secret_key`
+/// via threshold scalar multiplication.
 ///
 /// Returns {:ok, {pub_nonce_66, nonce_scalar_32, effective_challenge_32}}.
 ///
@@ -1455,7 +1455,7 @@ fn musig2_prepare_threshold_sign<'a>(
     let mut k_eff_bytes = u256_to_bytes(k_eff);
     let c_eff_bytes = u256_to_bytes(c_eff);
 
-    // Zeroize nonce scalars — k_eff_bytes is copied to the return
+    // Zeroize nonce scalars. `k_eff_bytes` is copied to the return
     // binary below, then scrubbed from the stack.
     k1_bytes.zeroize();
     k2_bytes.zeroize();
