@@ -658,6 +658,174 @@ fn frost_aggregate<'a>(
     make_ok_tuple(env, Binary::from(binary).to_term(env))
 }
 
+/// Generate a FROST Round 2 partial signature with a BIP-341 Taproot tweak.
+///
+/// Same as [`frost_round2_sign`] but applies the BIP-341 key tweak specified
+/// by `merkle_root` (empty binary = key-path-only tweak, non-empty =
+/// tapscript merkle root).
+///
+/// Arguments:
+///   - key_package: serialized KeyPackage
+///   - nonces_secret: serialized SigningNonces from Round 1
+///   - message: the message being signed (sighash)
+///   - commitments_list: list of {index, commitments_bytes} from all t signers
+///   - merkle_root: 32-byte tapscript merkle root, or empty binary for
+///     key-path-only spends
+///
+/// Returns {:ok, partial_sig_bytes} or {:error, reason}.
+#[rustler::nif]
+fn frost_round2_sign_tweaked<'a>(
+    env: Env<'a>,
+    key_package: Binary<'a>,
+    nonces_secret: Binary<'a>,
+    message: Binary<'a>,
+    commitments_list: Vec<(u16, Binary<'a>)>,
+    merkle_root: Binary<'a>,
+) -> Term<'a> {
+    let kp: frost::keys::KeyPackage = match postcard_deserialize(key_package.as_slice()) {
+        Ok(kp) => kp,
+        Err(_) => return make_error(env, "invalid_key_package"),
+    };
+
+    let nonces: frost::round1::SigningNonces = match postcard_deserialize(nonces_secret.as_slice())
+    {
+        Ok(n) => n,
+        Err(_) => return make_error(env, "invalid_nonces"),
+    };
+
+    let mut signing_commitments = BTreeMap::new();
+    for (idx, commitment_bytes) in commitments_list.iter() {
+        let id = match frost::Identifier::try_from(*idx) {
+            Ok(id) => id,
+            Err(_) => return make_error(env, "invalid_peer_identifier"),
+        };
+        let commitment: frost::round1::SigningCommitments =
+            match postcard_deserialize(commitment_bytes.as_slice()) {
+                Ok(c) => c,
+                Err(_) => return make_error(env, "invalid_peer_commitment"),
+            };
+        signing_commitments.insert(id, commitment);
+    }
+
+    let signing_package = frost::SigningPackage::new(signing_commitments, message.as_slice());
+
+    let merkle_root_opt: Option<&[u8]> = if merkle_root.as_slice().is_empty() {
+        None
+    } else {
+        Some(merkle_root.as_slice())
+    };
+
+    let partial_sig =
+        match frost::round2::sign_with_tweak(&signing_package, &nonces, &kp, merkle_root_opt) {
+            Ok(sig) => sig,
+            Err(e) => {
+                let reason = format!("signing_failed_{:?}", e);
+                return make_error(env, &reason);
+            }
+        };
+
+    let sig_bytes = match postcard_serialize(&partial_sig) {
+        Ok(b) => b,
+        Err(_) => return make_error(env, "partial_sig_serialization_failed"),
+    };
+
+    let mut binary = NewBinary::new(env, sig_bytes.len());
+    binary.as_mut_slice().copy_from_slice(&sig_bytes);
+
+    make_ok_tuple(env, Binary::from(binary).to_term(env))
+}
+
+/// Aggregate partial signatures into a final BIP-340 Schnorr signature with
+/// a BIP-341 Taproot tweak.
+///
+/// Same as [`frost_aggregate`] but applies the BIP-341 key tweak specified by
+/// `merkle_root`. The resulting signature verifies against the tweaked
+/// (taproot output) public key derived from the group verifying key and the
+/// tapscript merkle root.
+///
+/// Arguments:
+///   - message: the message that was signed
+///   - commitments_list: list of {index, commitments_bytes} from all signers
+///   - partial_sigs_list: list of {index, partial_sig_bytes} from t signers
+///   - pubkey_package: serialized PublicKeyPackage from frost_keygen
+///   - merkle_root: 32-byte tapscript merkle root, or empty binary for
+///     key-path-only spends
+///
+/// Returns {:ok, signature_64} or {:error, reason}.
+#[rustler::nif]
+fn frost_aggregate_tweaked<'a>(
+    env: Env<'a>,
+    message: Binary<'a>,
+    commitments_list: Vec<(u16, Binary<'a>)>,
+    partial_sigs_list: Vec<(u16, Binary<'a>)>,
+    pubkey_package: Binary<'a>,
+    merkle_root: Binary<'a>,
+) -> Term<'a> {
+    let pubkey_pkg: frost::keys::PublicKeyPackage =
+        match postcard_deserialize(pubkey_package.as_slice()) {
+            Ok(pkg) => pkg,
+            Err(_) => return make_error(env, "invalid_pubkey_package"),
+        };
+
+    let mut signing_commitments = BTreeMap::new();
+    for (idx, commitment_bytes) in commitments_list.iter() {
+        let id = match frost::Identifier::try_from(*idx) {
+            Ok(id) => id,
+            Err(_) => return make_error(env, "invalid_peer_identifier"),
+        };
+        let commitment: frost::round1::SigningCommitments =
+            match postcard_deserialize(commitment_bytes.as_slice()) {
+                Ok(c) => c,
+                Err(_) => return make_error(env, "invalid_commitment"),
+            };
+        signing_commitments.insert(id, commitment);
+    }
+
+    let signing_package = frost::SigningPackage::new(signing_commitments, message.as_slice());
+
+    let mut partial_sigs = BTreeMap::new();
+    for (idx, sig_bytes) in partial_sigs_list.iter() {
+        let id = match frost::Identifier::try_from(*idx) {
+            Ok(id) => id,
+            Err(_) => return make_error(env, "invalid_signer_identifier"),
+        };
+        let sig: frost::round2::SignatureShare = match postcard_deserialize(sig_bytes.as_slice()) {
+            Ok(s) => s,
+            Err(_) => return make_error(env, "invalid_partial_signature"),
+        };
+        partial_sigs.insert(id, sig);
+    }
+
+    let merkle_root_opt: Option<&[u8]> = if merkle_root.as_slice().is_empty() {
+        None
+    } else {
+        Some(merkle_root.as_slice())
+    };
+
+    let group_sig = match frost::aggregate_with_tweak(
+        &signing_package,
+        &partial_sigs,
+        &pubkey_pkg,
+        merkle_root_opt,
+    ) {
+        Ok(sig) => sig,
+        Err(e) => {
+            let reason = format!("aggregation_failed_{:?}", e);
+            return make_error(env, &reason);
+        }
+    };
+
+    let sig_bytes = match group_sig.serialize() {
+        Ok(b) => b,
+        Err(_) => return make_error(env, "signature_serialization_failed"),
+    };
+
+    let mut binary = NewBinary::new(env, sig_bytes.len());
+    binary.as_mut_slice().copy_from_slice(&sig_bytes);
+
+    make_ok_tuple(env, Binary::from(binary).to_term(env))
+}
+
 /// Verify a BIP-340 Schnorr signature against the group public key.
 ///
 /// Arguments:

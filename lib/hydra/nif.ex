@@ -34,6 +34,24 @@ defmodule Hydra.NIF do
   def frost_aggregate(_message, _commitments_list, _partial_sigs_list, _pubkey_package),
     do: :erlang.nif_error(:nif_not_loaded)
 
+  def frost_round2_sign_tweaked(
+        _key_package,
+        _nonces,
+        _message,
+        _commitments_list,
+        _merkle_root
+      ),
+      do: :erlang.nif_error(:nif_not_loaded)
+
+  def frost_aggregate_tweaked(
+        _message,
+        _commitments_list,
+        _partial_sigs_list,
+        _pubkey_package,
+        _merkle_root
+      ),
+      do: :erlang.nif_error(:nif_not_loaded)
+
   def frost_verify_signature(_message, _signature, _pubkey_package),
     do: :erlang.nif_error(:nif_not_loaded)
 

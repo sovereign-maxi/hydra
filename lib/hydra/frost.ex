@@ -226,6 +226,95 @@ defmodule Hydra.Frost do
     do: {:error, :invalid_input}
 
   @doc """
+  Generate a FROST Round 2 partial signature with a BIP-341 Taproot tweak.
+
+  Same as `frost_round2_sign/4` but applies the BIP-341 key tweak specified
+  by `merkle_root`.
+
+  ## Arguments
+
+    * `key_package`: serialized KeyPackage
+    * `nonces_secret`: opaque nonces from Round 1
+    * `message`: the sighash being signed
+    * `commitments_list`: list of `{index, commitments_bytes}` from all t signers
+    * `merkle_root`: 32-byte tapscript merkle root, or empty binary for
+      key-path-only spends
+
+  Returns `{:ok, partial_sig_bytes}`.
+  """
+  @spec frost_round2_sign_tweaked(
+          binary(),
+          binary(),
+          binary(),
+          [{pos_integer(), binary()}],
+          binary()
+        ) ::
+          {:ok, binary()} | {:error, atom()}
+  def frost_round2_sign_tweaked(key_package, nonces_secret, message, commitments_list, merkle_root)
+      when is_binary(key_package) and is_binary(nonces_secret) and
+             is_binary(message) and is_list(commitments_list) and is_binary(merkle_root),
+      do:
+        Hydra.NIF.frost_round2_sign_tweaked(
+          key_package,
+          nonces_secret,
+          message,
+          commitments_list,
+          merkle_root
+        )
+
+  def frost_round2_sign_tweaked(_kp, _nonces, _msg, _commitments, _merkle_root),
+    do: {:error, :invalid_input}
+
+  @doc """
+  Aggregate partial signatures into a final BIP-340 Schnorr signature with a
+  BIP-341 Taproot tweak.
+
+  Same as `frost_aggregate/4` but applies the BIP-341 key tweak specified by
+  `merkle_root`. The resulting signature verifies against the tweaked
+  (taproot output) public key.
+
+  ## Arguments
+
+    * `message`: the sighash that was signed
+    * `commitments_list`: list of `{index, commitments_bytes}` from all signers
+    * `partial_sigs_list`: list of `{index, partial_sig_bytes}` from t signers
+    * `pubkey_package`: serialized PublicKeyPackage from `frost_keygen/2`
+    * `merkle_root`: 32-byte tapscript merkle root, or empty binary for
+      key-path-only spends
+
+  Returns `{:ok, signature_64}`.
+  """
+  @spec frost_aggregate_tweaked(
+          binary(),
+          [{pos_integer(), binary()}],
+          [{pos_integer(), binary()}],
+          binary(),
+          binary()
+        ) ::
+          {:ok, binary()} | {:error, atom()}
+  def frost_aggregate_tweaked(
+        message,
+        commitments_list,
+        partial_sigs_list,
+        pubkey_package,
+        merkle_root
+      )
+      when is_binary(message) and is_list(commitments_list) and
+             is_list(partial_sigs_list) and is_binary(pubkey_package) and
+             is_binary(merkle_root),
+      do:
+        Hydra.NIF.frost_aggregate_tweaked(
+          message,
+          commitments_list,
+          partial_sigs_list,
+          pubkey_package,
+          merkle_root
+        )
+
+  def frost_aggregate_tweaked(_message, _commitments, _partials, _pubkey_package, _merkle_root),
+    do: {:error, :invalid_input}
+
+  @doc """
   Verify a BIP-340 Schnorr signature against the group public key.
 
   ## Arguments
