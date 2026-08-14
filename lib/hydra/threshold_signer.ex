@@ -286,27 +286,34 @@ defmodule Hydra.ThresholdSigner do
           session = Session.add_nonce(session, from, nonce_commitment)
 
           if session.phase == :collecting_partials do
-            {partial, frost_state} =
-              generate_partial(session, state)
+            case generate_partial(session, state) do
+              {:ok, partial, frost_state} ->
+                session = Session.add_partial(session, state.signer_id, partial)
 
-            session = Session.add_partial(session, state.signer_id, partial)
+                try do
+                  state.transport.broadcast(:sign_partial, %{
+                    session_id: session.id,
+                    signer_id: state.signer_id,
+                    partial_signature: partial
+                  })
+                rescue
+                  e ->
+                    Logger.error(
+                      "ThresholdSigner: sign_partial broadcast failed: #{String.slice(Exception.message(e), 0, 200)}"
+                    )
+                end
 
-            try do
-              state.transport.broadcast(:sign_partial, %{
-                session_id: session.id,
-                signer_id: state.signer_id,
-                partial_signature: partial
-              })
-            rescue
-              e ->
-                Logger.error(
-                  "ThresholdSigner: sign_partial broadcast failed: #{String.slice(Exception.message(e), 0, 200)}"
-                )
+                state = %{state | frost_session_state: frost_state}
+                state = maybe_complete(state, session, caller)
+                {:noreply, state}
+
+              {:error, frost_state} ->
+                # Partial generation failed — contribute nothing and
+                # never broadcast a placeholder. The session stays in
+                # :collecting_partials awaiting peer partials or timeout.
+                sessions = Map.put(state.sessions, session.id, {session, caller})
+                {:noreply, %{state | sessions: sessions, frost_session_state: frost_state}}
             end
-
-            state = %{state | frost_session_state: frost_state}
-            state = maybe_complete(state, session, caller)
-            {:noreply, state}
           else
             sessions = Map.put(state.sessions, session.id, {session, caller})
             {:noreply, %{state | sessions: sessions}}
@@ -350,17 +357,7 @@ defmodule Hydra.ThresholdSigner do
     case Map.get(state.sessions, session_id) do
       {session, caller} ->
         if Session.timed_out?(session) and Session.retriable?(session) do
-          new_coordinator = rotate_coordinator(session, state)
-          retried = Session.retry(session, new_coordinator)
-
-          Logger.warning(
-            "ThresholdSigner: retrying session #{session_id} " <>
-              "(attempt #{retried.retry_count})"
-          )
-
-          sessions = Map.put(state.sessions, session_id, {retried, caller})
-          schedule_session_timeout(session_id)
-          {:noreply, %{state | sessions: sessions}}
+          retry_session(state, session_id, session, caller)
         else
           Logger.error("ThresholdSigner: session #{session_id} failed (exhausted retries)")
 
@@ -444,6 +441,72 @@ defmodule Hydra.ThresholdSigner do
   end
 
   # --- Private ---
+
+  # A retry must never reuse the previous attempt's nonces: the stale
+  # FROST state is dropped and a fresh local nonce is generated and
+  # re-broadcast. Signing twice with the same nonce is the FROST
+  # key-share extraction path.
+  defp retry_session(state, session_id, session, caller) do
+    new_coordinator = rotate_coordinator(session, state)
+    retried = Session.retry(session, new_coordinator)
+
+    Logger.warning(
+      "ThresholdSigner: retrying session #{session_id} (attempt #{retried.retry_count})"
+    )
+
+    state = %{state | frost_session_state: Map.delete(state.frost_session_state, session_id)}
+
+    case generate_nonce(session_id, state) do
+      {:error, reason} ->
+        # No fresh nonce (the reuse guard tripped) — fail the session
+        # rather than sign with stale material.
+        PubSub.publish(state.pubsub, :signing, %Events.SigningFailed{
+          session_id: session_id,
+          reason: reason,
+          timestamp: DateTime.utc_now()
+        })
+
+        GenServer.reply(caller, {:error, reason})
+        sessions = Map.delete(state.sessions, session_id)
+
+        {:noreply,
+         %{
+           state
+           | sessions: sessions,
+             frost_session_state: Map.delete(state.frost_session_state, session_id)
+         }}
+
+      {:ok, nonce_commitment, frost_state} ->
+        state = %{state | frost_session_state: frost_state}
+        retried = Session.add_nonce(retried, state.signer_id, nonce_commitment)
+
+        try do
+          state.transport.broadcast(:sign_nonce, %{
+            session_id: session_id,
+            signer_id: state.signer_id,
+            nonce_commitment: nonce_commitment
+          })
+        rescue
+          e ->
+            Logger.error(
+              "ThresholdSigner: retry nonce broadcast failed: #{String.slice(Exception.message(e), 0, 200)}"
+            )
+        end
+
+        sessions = Map.put(state.sessions, session_id, {retried, caller})
+        schedule_session_timeout(session_id)
+
+        {queue, set} = track_commitment_hash(nonce_commitment, state)
+
+        {:noreply,
+         %{
+           state
+           | sessions: sessions,
+             commitment_hash_queue: queue,
+             commitment_hash_set: set
+         }}
+    end
+  end
 
   # Generate a nonce commitment for a new signing session.
   # Returns {:ok, commitment, frost_state} or {:error, reason}.
@@ -548,7 +611,7 @@ defmodule Hydra.ThresholdSigner do
       frost_sign_partial(session, state)
     else
       partial = generate_mock_partial(session.message, state)
-      {partial, state.frost_session_state}
+      {:ok, partial, state.frost_session_state}
     end
   end
 
@@ -597,11 +660,13 @@ defmodule Hydra.ThresholdSigner do
             commitments_list: commitments_list
           })
 
-        {partial_sig, frost_state}
+        {:ok, partial_sig, frost_state}
 
       {:error, reason} ->
+        # Contribute no partial: a placeholder (zeroed) partial would
+        # poison every peer's aggregation and mislead the mesh.
         Logger.error("ThresholdSigner: FROST round2 sign failed: #{inspect(reason)}")
-        {<<0::256>>, state.frost_session_state}
+        {:error, state.frost_session_state}
     end
   end
 

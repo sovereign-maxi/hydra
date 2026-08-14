@@ -182,6 +182,27 @@ defmodule Hydra.ThresholdSignerTest do
       assert session.phase == :collecting_nonces
     end
 
+    test "retry regenerates the local nonce commitment", ctx do
+      %{pid: pid} = start_signer(ctx, n: 3, threshold: 2)
+
+      spawn(fn -> ThresholdSigner.sign("retry-nonce-msg", [], pid) end)
+
+      assert_receive {PubSub, :signing, %Events.SigningStarted{session_id: session_id}}
+
+      state = :sys.get_state(pid)
+      {session, _caller} = state.sessions[session_id]
+      [first_commitment] = Map.values(session.nonce_commitments)
+
+      expire_session(pid, session_id)
+      send_and_sync(pid, {:session_timeout, session_id})
+
+      retry_state = :sys.get_state(pid)
+      {retried, _caller} = retry_state.sessions[session_id]
+      assert retried.retry_count == 1
+      assert [new_commitment] = Map.values(retried.nonce_commitments)
+      assert new_commitment != first_commitment
+    end
+
     test "fails after exhausting retries", ctx do
       %{pid: pid} = start_signer(ctx, n: 3, threshold: 2)
 
@@ -415,6 +436,34 @@ defmodule Hydra.ThresholdSignerTest do
       assert byte_size(signature) == 64
 
       assert :ok = Hydra.Frost.frost_verify_signature(message, signature, ctx.pubkey_package)
+    end
+
+    test "failed round-2 sign contributes no partial", ctx do
+      signer1 = start_frost_signer(ctx, 1)
+
+      message = "round2 failure"
+      spawn(fn -> ThresholdSigner.sign(message, [], signer1) end)
+      assert_receive {PubSub, :signing, %Events.SigningStarted{session_id: session_id}}, 1000
+
+      # Corrupt the session's frost state so round-2 signing fails:
+      # drop the stored nonces for this session.
+      :sys.replace_state(signer1, fn state ->
+        %{state | frost_session_state: Map.delete(state.frost_session_state, session_id)}
+      end)
+
+      {:ok, {_nonces2, commitments2}} = Hydra.Frost.frost_round1_commit(ctx.kp_map[2])
+
+      send(
+        signer1,
+        {:federation_message, 2, :sign_nonce,
+         %{session_id: session_id, signer_id: 2, nonce_commitment: commitments2}}
+      )
+
+      state = :sys.get_state(signer1)
+      {session, _caller} = state.sessions[session_id]
+
+      assert session.phase == :collecting_partials
+      refute Map.has_key?(session.partial_signatures, 1)
     end
   end
 

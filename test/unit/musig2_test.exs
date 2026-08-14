@@ -406,6 +406,38 @@ defmodule Hydra.MuSig2Test do
       assert result1 == result2
     end
 
+    test "same seed with a different message produces a different nonce" do
+      {_sk_a, pk_a, _sk_b, pk_b} = generate_two_keypairs()
+      seed = :crypto.strong_rand_bytes(32)
+      cp_nonce = generate_fake_nonce()
+
+      {:ok, {nonce1, k1, _c1}} =
+        MuSig2.prepare_threshold_sign(
+          pk_a,
+          pk_b,
+          0,
+          cp_nonce,
+          :crypto.hash(:sha256, "message one"),
+          seed,
+          pk_a
+        )
+
+      {:ok, {nonce2, k2, _c2}} =
+        MuSig2.prepare_threshold_sign(
+          pk_a,
+          pk_b,
+          0,
+          cp_nonce,
+          :crypto.hash(:sha256, "message two"),
+          seed,
+          pk_a
+        )
+
+      # A reused seed must never reuse the nonce across messages
+      assert nonce1 != nonce2
+      assert k1 != k2
+    end
+
     test "threshold sign matches one-shot sign" do
       {sk_a, pk_a, _sk_b, pk_b} = generate_two_keypairs()
       message = :crypto.hash(:sha256, "threshold vs oneshot")

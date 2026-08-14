@@ -1,4 +1,4 @@
-defmodule Federation do
+defmodule Hydra do
   @moduledoc """
   Cryptographic primitives for threshold-signed distributed systems.
 

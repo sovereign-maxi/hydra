@@ -16,6 +16,8 @@
 
 Cryptographic primitives for threshold-signed distributed systems.
 
+Source: [github.com/sovereign-maxi/hydra](https://github.com/sovereign-maxi/hydra)
+
 ## Installation
 
 Add `hydra` to your dependencies in `mix.exs`:
@@ -326,4 +328,4 @@ Rust dependencies (compiled into the NIF, not runtime):
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).

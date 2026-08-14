@@ -488,18 +488,20 @@ fn frost_keygen<'a>(env: Env<'a>, n: u16, t: u16) -> Term<'a> {
 /// Returns {:ok, {nonces_secret, commitments_public}}.
 #[rustler::nif]
 fn frost_round1_commit<'a>(env: Env<'a>, key_package: Binary<'a>) -> Term<'a> {
-    let kp: frost::keys::KeyPackage = match postcard_deserialize(key_package.as_slice()) {
+    let mut kp: frost::keys::KeyPackage = match postcard_deserialize(key_package.as_slice()) {
         Ok(kp) => kp,
         Err(_) => return make_error(env, "invalid_key_package"),
     };
 
     let mut rng = rand::thread_rng();
-    let (nonces, commitments) = frost::round1::commit(kp.signing_share(), &mut rng);
+    let (mut nonces, commitments) = frost::round1::commit(kp.signing_share(), &mut rng);
+    kp.zeroize();
 
     let nonces_bytes = match postcard_serialize(&nonces) {
         Ok(b) => b,
         Err(_) => return make_error(env, "nonce_serialization_failed"),
     };
+    nonces.zeroize();
 
     let commitments_bytes = match postcard_serialize(&commitments) {
         Ok(b) => b,
@@ -538,18 +540,8 @@ fn frost_round2_sign<'a>(
     message: Binary<'a>,
     commitments_list: Vec<(u16, Binary<'a>)>,
 ) -> Term<'a> {
-    let kp: frost::keys::KeyPackage = match postcard_deserialize(key_package.as_slice()) {
-        Ok(kp) => kp,
-        Err(_) => return make_error(env, "invalid_key_package"),
-    };
-
-    let nonces: frost::round1::SigningNonces = match postcard_deserialize(nonces_secret.as_slice())
-    {
-        Ok(n) => n,
-        Err(_) => return make_error(env, "invalid_nonces"),
-    };
-
-    // Build signing commitments map
+    // Build signing commitments map FIRST — malformed peer input
+    // returns before any secret material is deserialized.
     let mut signing_commitments = BTreeMap::new();
     for (idx, commitment_bytes) in commitments_list.iter() {
         let id = match frost::Identifier::try_from(*idx) {
@@ -566,13 +558,30 @@ fn frost_round2_sign<'a>(
 
     let signing_package = frost::SigningPackage::new(signing_commitments, message.as_slice());
 
+    let mut kp: frost::keys::KeyPackage = match postcard_deserialize(key_package.as_slice()) {
+        Ok(kp) => kp,
+        Err(_) => return make_error(env, "invalid_key_package"),
+    };
+
+    let mut nonces: frost::round1::SigningNonces =
+        match postcard_deserialize(nonces_secret.as_slice()) {
+            Ok(n) => n,
+            Err(_) => return make_error(env, "invalid_nonces"),
+        };
+
     let partial_sig = match frost::round2::sign(&signing_package, &nonces, &kp) {
         Ok(sig) => sig,
         Err(e) => {
             let reason = format!("signing_failed_{:?}", e);
+            kp.zeroize();
+            nonces.zeroize();
             return make_error(env, &reason);
         }
     };
+
+    // Scrub the share + nonces as soon as the partial exists.
+    kp.zeroize();
+    nonces.zeroize();
 
     let sig_bytes = match postcard_serialize(&partial_sig) {
         Ok(b) => b,
@@ -682,17 +691,6 @@ fn frost_round2_sign_tweaked<'a>(
     commitments_list: Vec<(u16, Binary<'a>)>,
     merkle_root: Binary<'a>,
 ) -> Term<'a> {
-    let kp: frost::keys::KeyPackage = match postcard_deserialize(key_package.as_slice()) {
-        Ok(kp) => kp,
-        Err(_) => return make_error(env, "invalid_key_package"),
-    };
-
-    let nonces: frost::round1::SigningNonces = match postcard_deserialize(nonces_secret.as_slice())
-    {
-        Ok(n) => n,
-        Err(_) => return make_error(env, "invalid_nonces"),
-    };
-
     let mut signing_commitments = BTreeMap::new();
     for (idx, commitment_bytes) in commitments_list.iter() {
         let id = match frost::Identifier::try_from(*idx) {
@@ -715,14 +713,31 @@ fn frost_round2_sign_tweaked<'a>(
         Some(merkle_root.as_slice())
     };
 
+    let mut kp: frost::keys::KeyPackage = match postcard_deserialize(key_package.as_slice()) {
+        Ok(kp) => kp,
+        Err(_) => return make_error(env, "invalid_key_package"),
+    };
+
+    let mut nonces: frost::round1::SigningNonces =
+        match postcard_deserialize(nonces_secret.as_slice()) {
+            Ok(n) => n,
+            Err(_) => return make_error(env, "invalid_nonces"),
+        };
+
     let partial_sig =
         match frost::round2::sign_with_tweak(&signing_package, &nonces, &kp, merkle_root_opt) {
             Ok(sig) => sig,
             Err(e) => {
                 let reason = format!("signing_failed_{:?}", e);
+                kp.zeroize();
+                nonces.zeroize();
                 return make_error(env, &reason);
             }
         };
+
+    // Scrub the share + nonces as soon as the partial exists.
+    kp.zeroize();
+    nonces.zeroize();
 
     let sig_bytes = match postcard_serialize(&partial_sig) {
         Ok(b) => b,
@@ -1494,21 +1509,28 @@ fn musig2_prepare_threshold_sign<'a>(
 
     // --- Nonce Generation ---
 
-    // Generate k1, k2 deterministically from seed + signer pubkey.
-    // Mixing in the signer's public key binds the nonce to the signer's
-    // identity per BIP-327, preventing nonce prediction from a weak RNG.
-    let mut k1_preimage = Vec::with_capacity(66);
+    // Generate k1, k2 deterministically from seed + signer pubkey +
+    // aggregate key + message. The signer pubkey binds the nonce to the
+    // signer's identity per BIP-327; the aggregate key and message bind
+    // it to THIS signing session — a repeated seed with a different
+    // message must never produce the same nonce (two-signatures-one-
+    // nonce key extraction).
+    let mut k1_preimage = Vec::with_capacity(130);
     k1_preimage.push(0x01);
     k1_preimage.extend_from_slice(nonce_seed.as_slice());
     k1_preimage.extend_from_slice(signer_pubkey.as_slice());
+    k1_preimage.extend_from_slice(q_xonly);
+    k1_preimage.extend_from_slice(message.as_slice());
     let k1_hash = bip327_tagged_hash("MuSig/aux", &k1_preimage);
     let k1_u256 = u256_addmod(u256_from_bytes(&k1_hash), [0u128; 2], order);
     let mut k1_bytes = u256_to_bytes(k1_u256);
 
-    let mut k2_preimage = Vec::with_capacity(66);
+    let mut k2_preimage = Vec::with_capacity(130);
     k2_preimage.push(0x02);
     k2_preimage.extend_from_slice(nonce_seed.as_slice());
     k2_preimage.extend_from_slice(signer_pubkey.as_slice());
+    k2_preimage.extend_from_slice(q_xonly);
+    k2_preimage.extend_from_slice(message.as_slice());
     let k2_hash = bip327_tagged_hash("MuSig/aux", &k2_preimage);
     let k2_u256 = u256_addmod(u256_from_bytes(&k2_hash), [0u128; 2], order);
     let mut k2_bytes = u256_to_bytes(k2_u256);

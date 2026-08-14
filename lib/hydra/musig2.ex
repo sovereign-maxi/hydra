@@ -18,6 +18,13 @@ defmodule Hydra.MuSig2 do
   Both calls use the same deterministic inputs so the nonce is recreated
   internally; no secret nonce state needs to be persisted between steps.
 
+  **CRITICAL: `nonce_seed` must be fresh, random, and unique per signing
+  session.** The nonce is deterministic given the inputs — reusing a
+  `(nonce_seed, message)` pair across two sessions with different
+  counterparty nonces is the classic two-signatures-one-nonce private
+  key extraction. Generate the seed with `:crypto.strong_rand_bytes/1`
+  at session start and never reuse it.
+
   ## One-Shot
 
   When the counterparty nonce is already available, `create_and_sign/8`
