@@ -480,6 +480,152 @@ fn frost_keygen<'a>(env: Env<'a>, n: u16, t: u16) -> Term<'a> {
     make_ok_tuple(env, result)
 }
 
+/// Finalize a FROST DKG ceremony for one signer.
+///
+/// Every participant ran a Feldman VSS round (random degree-(t-1)
+/// polynomial, commitments broadcast, per-peer shares delivered). This
+/// function turns the signer's aggregated secret share plus EVERY
+/// participant's commitment polynomial into the same artifacts the
+/// trusted dealer produces — without any process ever holding more
+/// than one share.
+///
+/// Arguments:
+///   - signer_index: this signer's 1-indexed identifier
+///   - secret_share: 32-byte aggregated share scalar (sum mod n of the
+///     shares every participant dealt to this index)
+///   - commitment_polynomials: every participant's Feldman commitment
+///     vector, ordered by participant index (element k holds
+///     participant k+1's commitments; each is a list of 33-byte
+///     compressed points)
+///   - min_signers: the ceremony threshold t
+///
+/// Returns {:ok, {key_package_bytes, pubkey_package_bytes, group_pubkey_33}}
+/// where the key package is this signer's alone and the pubkey package +
+/// group pubkey are identical on every honest participant's node.
+#[rustler::nif]
+fn frost_dkg_finalize<'a>(
+    env: Env<'a>,
+    signer_index: u64,
+    secret_share: Binary<'a>,
+    commitment_polynomials: Vec<Vec<Binary<'a>>>,
+    min_signers: u64,
+) -> Term<'a> {
+    let n = commitment_polynomials.len();
+
+    if secret_share.len() != 32 {
+        return make_error(env, "invalid_share_size");
+    }
+    if n < 2 {
+        return make_error(env, "invalid_commitment_count");
+    }
+    if signer_index < 1 || signer_index as usize > n {
+        return make_error(env, "invalid_signer_index");
+    }
+    if min_signers < 2 || min_signers as usize > n {
+        return make_error(env, "invalid_min_signers");
+    }
+    if commitment_polynomials.iter().any(|p| p.is_empty()) {
+        return make_error(env, "empty_commitments");
+    }
+    if commitment_polynomials
+        .iter()
+        .any(|p| p.iter().any(|c| c.len() != 33))
+    {
+        return make_error(env, "invalid_commitment_size");
+    }
+
+    // Rebuild each participant's VSS commitment. Polynomials are ordered
+    // by participant index, so position k belongs to Identifier (k+1).
+    let mut commitments_map: BTreeMap<
+        frost::Identifier,
+        frost::keys::VerifiableSecretSharingCommitment,
+    > = BTreeMap::new();
+    for (pos, polynomial) in commitment_polynomials.iter().enumerate() {
+        let id = match frost::Identifier::try_from((pos + 1) as u16) {
+            Ok(id) => id,
+            Err(_) => return make_error(env, "identifier_failed"),
+        };
+        let points: Vec<Vec<u8>> = polynomial.iter().map(|c| c.as_slice().to_vec()).collect();
+        let vss = match frost::keys::VerifiableSecretSharingCommitment::deserialize(points) {
+            Ok(v) => v,
+            Err(_) => return make_error(env, "invalid_commitment_point"),
+        };
+        commitments_map.insert(id, vss);
+    }
+
+    // Derive the shared public key package (every verifying share + the
+    // group verifying key) purely from the public commitments.
+    let commitment_refs: BTreeMap<
+        frost::Identifier,
+        &frost::keys::VerifiableSecretSharingCommitment,
+    > = commitments_map.iter().map(|(k, v)| (*k, v)).collect();
+    let pubkey_pkg = match frost::keys::PublicKeyPackage::from_dkg_commitments(&commitment_refs) {
+        Ok(pkg) => pkg,
+        Err(_) => return make_error(env, "pubkey_package_derivation_failed"),
+    };
+
+    let identifier = match frost::Identifier::try_from(signer_index as u16) {
+        Ok(id) => id,
+        Err(_) => return make_error(env, "identifier_failed"),
+    };
+
+    let mut signing_share = match frost::keys::SigningShare::deserialize(secret_share.as_slice()) {
+        Ok(s) => s,
+        Err(_) => return make_error(env, "invalid_share"),
+    };
+
+    // Fail-closed consistency check: the aggregated secret share must
+    // open against the verifying share derived from the commitments.
+    // A mismatch means a dealer dealt a bad share (or the aggregation
+    // was tampered with) — never persist unusable key material.
+    let verifying_share = match pubkey_pkg.verifying_shares().get(&identifier) {
+        Some(vs) => *vs,
+        None => return make_error(env, "missing_verifying_share"),
+    };
+    if frost::keys::VerifyingShare::from(signing_share) != verifying_share {
+        return make_error(env, "share_commitment_mismatch");
+    }
+
+    let key_package = frost::keys::KeyPackage::new(
+        identifier,
+        signing_share,
+        verifying_share,
+        *pubkey_pkg.verifying_key(),
+        min_signers as u16,
+    );
+    signing_share.zeroize();
+
+    let kp_bytes = match postcard_serialize(&key_package) {
+        Ok(b) => b,
+        Err(_) => return make_error(env, "key_package_serialization_failed"),
+    };
+    let pkp_bytes = match postcard_serialize(&pubkey_pkg) {
+        Ok(b) => b,
+        Err(_) => return make_error(env, "pubkey_package_serialization_failed"),
+    };
+    let group_vk_bytes = match pubkey_pkg.verifying_key().serialize() {
+        Ok(b) => b,
+        Err(_) => return make_error(env, "group_key_serialization_failed"),
+    };
+
+    let mut kp_bin = NewBinary::new(env, kp_bytes.len());
+    kp_bin.as_mut_slice().copy_from_slice(&kp_bytes);
+    let mut pkp_bin = NewBinary::new(env, pkp_bytes.len());
+    pkp_bin.as_mut_slice().copy_from_slice(&pkp_bytes);
+    let mut gk_bin = NewBinary::new(env, group_vk_bytes.len());
+    gk_bin.as_mut_slice().copy_from_slice(&group_vk_bytes);
+
+    let result = rustler::types::tuple::make_tuple(
+        env,
+        &[
+            Binary::from(kp_bin).to_term(env),
+            Binary::from(pkp_bin).to_term(env),
+            Binary::from(gk_bin).to_term(env),
+        ],
+    );
+    make_ok_tuple(env, result)
+}
+
 /// Generate FROST Round 1 nonces and commitments.
 ///
 /// Arguments:

@@ -26,6 +26,10 @@ defmodule Hydra.NIF do
   # --- FROST Signing ---
 
   def frost_keygen(_n, _t), do: :erlang.nif_error(:nif_not_loaded)
+
+  def frost_dkg_finalize(_signer_index, _secret_share, _commitment_polynomials, _min_signers),
+    do: :erlang.nif_error(:nif_not_loaded)
+
   def frost_round1_commit(_key_package), do: :erlang.nif_error(:nif_not_loaded)
 
   def frost_round2_sign(_key_package, _nonces, _message, _commitments_list),

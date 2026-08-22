@@ -462,6 +462,125 @@ defmodule Hydra.FrostTest do
     end
   end
 
+  # --- DKG Finalize ---
+
+  describe "frost_dkg_finalize/4" do
+    alias Hydra.DKG.Protocol
+
+    @n 3
+    @t 2
+
+    # Simulates a full Feldman VSS ceremony across @n parties: every
+    # party deals shares to every index, each index aggregates the
+    # shares it received, and each party finalizes locally. No party
+    # ever holds more than its own aggregated share.
+    setup do
+      indices = Enum.to_list(1..@n)
+
+      parties =
+        Map.new(indices, fn idx ->
+          polynomial = Protocol.generate_polynomial(@t - 1)
+          commitments = Protocol.compute_commitments(polynomial)
+          {idx, %{polynomial: polynomial, commitments: commitments}}
+        end)
+
+      commitment_polynomials = Enum.map(indices, fn idx -> parties[idx].commitments end)
+
+      finalized =
+        Map.new(indices, fn idx ->
+          dealt =
+            Enum.map(indices, fn dealer ->
+              share = Protocol.evaluate_at(parties[dealer].polynomial, idx)
+              assert Protocol.verify_share(share, idx, parties[dealer].commitments)
+              share
+            end)
+
+          {:ok, aggregated} = Frost.dkg_aggregate_shares(dealt)
+
+          {:ok, {key_package, pubkey_package, group_pubkey}} =
+            Frost.frost_dkg_finalize(idx, aggregated, commitment_polynomials, @t)
+
+          {idx,
+           %{
+             share: aggregated,
+             key_package: key_package,
+             pubkey_package: pubkey_package,
+             group_pubkey: group_pubkey
+           }}
+        end)
+
+      %{
+        parties: parties,
+        commitment_polynomials: commitment_polynomials,
+        finalized: finalized
+      }
+    end
+
+    test "every party derives the same group pubkey", ctx do
+      [{_idx, first} | rest] = Map.to_list(ctx.finalized)
+
+      Enum.each(rest, fn {_idx, result} ->
+        assert result.group_pubkey == first.group_pubkey
+      end)
+
+      assert byte_size(first.group_pubkey) == 33
+
+      # And it matches the group key derived from the first commitments alone.
+      first_commitments = Enum.map(1..@n, fn idx -> hd(ctx.parties[idx].commitments) end)
+      {:ok, expected} = Frost.dkg_compute_group_pubkey(first_commitments)
+      assert first.group_pubkey == expected
+    end
+
+    test "every party derives the same pubkey package", ctx do
+      packages = ctx.finalized |> Map.values() |> Enum.map(& &1.pubkey_package) |> Enum.uniq()
+      assert length(packages) == 1
+    end
+
+    test "each party's key package differs and holds only its own share", ctx do
+      key_packages = ctx.finalized |> Map.values() |> Enum.map(& &1.key_package) |> Enum.uniq()
+      assert length(key_packages) == @n
+    end
+
+    test "DKG-finalized key packages complete a 2-of-3 signing ceremony", ctx do
+      sign_ctx = %{
+        key_packages: Map.new(ctx.finalized, fn {idx, r} -> {idx, r.key_package} end),
+        pubkey_package: ctx.finalized[1].pubkey_package
+      }
+
+      message = "distributed keygen end to end"
+
+      for signer_set <- [[1, 2], [1, 3], [2, 3], [1, 2, 3]] do
+        signature = run_frost_signing(sign_ctx, message, signer_set)
+
+        assert :ok =
+                 Frost.frost_verify_signature(message, signature, sign_ctx.pubkey_package)
+      end
+    end
+
+    test "a tampered aggregated share fails closed", ctx do
+      <<first::8, rest::binary>> = ctx.finalized[2].share
+      tampered = <<Bitwise.bxor(first, 1)::8, rest::binary>>
+
+      assert {:error, :share_commitment_mismatch} =
+               Frost.frost_dkg_finalize(2, tampered, ctx.commitment_polynomials, @t)
+    end
+
+    test "rejects out-of-range signer index and bad params", ctx do
+      share = ctx.finalized[1].share
+
+      assert {:error, _reason} =
+               Frost.frost_dkg_finalize(0, share, ctx.commitment_polynomials, @t)
+
+      assert {:error, _reason} =
+               Frost.frost_dkg_finalize(4, share, ctx.commitment_polynomials, @t)
+
+      assert {:error, _reason} =
+               Frost.frost_dkg_finalize(1, share, ctx.commitment_polynomials, 4)
+
+      assert {:error, :invalid_input} = Frost.frost_dkg_finalize(1, <<1, 2, 3>>, [], @t)
+    end
+  end
+
   # --- FROST Signing Helper ---
 
   defp run_frost_signing(ctx, message, signer_indices) do

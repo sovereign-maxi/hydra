@@ -159,6 +159,49 @@ defmodule Hydra.Frost do
 
   def frost_keygen(_n, _t), do: {:error, :invalid_parameters}
 
+  @doc """
+  Finalize a FROST DKG ceremony for one signer.
+
+  Turns the signer's aggregated secret share (sum of the shares every
+  participant dealt to this index) plus every participant's Feldman
+  commitment polynomial into the same artifacts `frost_keygen/2`
+  produces under a trusted dealer — a serialized KeyPackage for this
+  signer alone, the shared PublicKeyPackage, and the group pubkey —
+  without any process ever holding more than one share.
+
+  ## Arguments
+
+    * `signer_index`: this signer's 1-indexed identifier
+    * `secret_share`: 32-byte aggregated share scalar
+    * `commitment_polynomials`: every participant's commitment vector,
+      ordered by participant index (element `k` holds participant
+      `k + 1`'s commitments; each a list of 33-byte compressed points)
+    * `min_signers`: the ceremony threshold `t`
+
+  Fails closed with `{:error, :share_commitment_mismatch}` when the
+  aggregated share does not open against the commitment-derived
+  verifying share (a dealer dealt a bad share).
+
+  Returns `{:ok, {key_package, pubkey_package, group_pubkey}}`.
+  """
+  @spec frost_dkg_finalize(pos_integer(), binary(), [[binary()]], pos_integer()) ::
+          {:ok, {binary(), binary(), binary()}} | {:error, atom()}
+  def frost_dkg_finalize(signer_index, secret_share, commitment_polynomials, min_signers)
+      when is_integer(signer_index) and signer_index > 0 and
+             is_binary(secret_share) and byte_size(secret_share) == 32 and
+             is_list(commitment_polynomials) and
+             is_integer(min_signers) and min_signers >= 2,
+      do:
+        Hydra.NIF.frost_dkg_finalize(
+          signer_index,
+          secret_share,
+          commitment_polynomials,
+          min_signers
+        )
+
+  def frost_dkg_finalize(_signer_index, _secret_share, _commitment_polynomials, _min_signers),
+    do: {:error, :invalid_input}
+
   # --- FROST Signing ---
 
   @doc """
