@@ -315,7 +315,7 @@ end
 
 ### Rust Toolchain
 
-The FROST NIF requires a Rust toolchain (1.70+). The native crate at `native/hydra/`
+The FROST NIF requires Rust 1.94.1. The native crate at `native/hydra/`
 compiles automatically via Rustler during `mix compile`.
 
 Rust dependencies (compiled into the NIF, not runtime):
